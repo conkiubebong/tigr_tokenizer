@@ -32,11 +32,42 @@ add `--path` with the installation directory of the matching DaoMai runtime.
 
 `load` and `load_text` raise `tokenizer.TokenizerError` for malformed metadata
 or a vocabulary that exceeds its slot budget. Use `load` for trusted local
-fixture files. For untrusted input, bound the number of bytes before reading
-and decoding them, then pass the decoded text to `load_text`.
+fixture files. For untrusted input, use the optional native reader below or
+bound the number of bytes before reading and decoding them for `load_text`.
 
 Before using metadata with a model, match the tokenizer format/version, the
 normalization policy, exact metadata bytes/digest and the model revision.
 Identify a pairing with token-ID and UTF-8 span fixtures. The local test
 fixtures cover this custom tokenizer format. They establish no parity with a
 pretrained model's external tokenizer.
+
+## Optional native bounded file reader
+
+```tigr
+from tokenizer.native_fileio import load_bounded
+
+tok = load_bounded("vocab.json", 1048576)
+```
+
+`load_bounded` checks the regular file's size before reading and reads at most
+that many bytes. It rejects files exceeding the caller's byte cap or 32 MiB,
+size changes detected during the read, invalid UTF-8 and malformed metadata.
+It raises `TokenizerError` for those checks and propagates filesystem errors.
+The caller owns path selection and model digest verification.
+
+The native adapter uses the `tigr_fs` source checkout (`4fe13b9` in the local
+gate). Windows x64 uses `tigr_win32` as well (`90d8acd` in the local gate).
+For Linux x64, select `--features tokenizer-linux`. Import the submodule from
+a native build to use the adapter. The base import still works in
+`daomai run` with the vendored `charset`.
+
+With `work/` available for test artifacts, run the platform's commands from
+the checkout:
+
+```sh
+daomai build tests/test_native_fileio.tg --strict --path . --path modules --path ../tigr_fs --path ../tigr_win32 --target windows-x64 -o work/tokenizer-native-win.exe
+work\tokenizer-native-win.exe --scratch work/tokenizer-native-win.json
+
+daomai build tests/test_native_fileio.tg --strict --path . --path modules --path ../tigr_fs --features tokenizer-linux --target linux-x64 -o work/tokenizer-native-linux
+./work/tokenizer-native-linux --scratch work/tokenizer-native-linux.json
+```

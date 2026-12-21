@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Optional native reader for bounded UTF-8 tokenizer metadata."""
+
+#if feature("tokenizer-linux")
+import tigrfs_linux as disk
+#else
+import tigrfs_windows as disk
+#endif
+
+from ._bpe import Tokenizer, load_metadata_text
+from ._vocabjson import MAX_METADATA_CODEPOINTS, TokenizerError
+
+
+def _check_utf8(original: list[u8], encoded: list[u8]) -> None:
+    if len(encoded) != len(original) + 1:
+        raise TokenizerError("tokenizer metadata is not UTF-8 JSON text")
+    i = 0
+    while i < len(original):
+        if original[i] != encoded[i]:
+            raise TokenizerError("tokenizer metadata is not UTF-8 JSON text")
+        i = i + 1
+
+
+def _decode_metadata(data: list[int]) -> str:
+    raw: list[u8] = []
+    for value in data:
+        raw.append(u8(value))
+    # The runtime substitutes invalid UTF-8 and stops at NUL. Verify exact
+    # round-trip bytes (excluding the encoder's trailing C-string terminator).
+    decoded = raw.decode_utf8()
+    encoded = decoded.encode_utf8z()
+    _check_utf8(raw, encoded)
+    return decoded
+
+
+def load_bounded(path: str, max_bytes: int) -> Tokenizer:
+    """Read at most max_bytes and parse the file as strict UTF-8 metadata."""
+    if max_bytes < 0:
+        raise TokenizerError("tokenizer metadata byte cap must be non-negative")
+    if not disk.is_file(path):
+        raise TokenizerError("tokenizer metadata path is not a regular file")
+    size = disk.file_size(path)
+    if size < 0:
+        raise TokenizerError("could not determine tokenizer metadata file size")
+    if size > max_bytes or size > 4 * MAX_METADATA_CODEPOINTS:
+        raise TokenizerError("tokenizer metadata exceeds file byte limit")
+    data: list[int] = disk.read_range(path, 0, size)
+    if len(data) != size or disk.file_size(path) != size:
+        raise TokenizerError("tokenizer metadata file changed size while reading")
+    decoded = _decode_metadata(data)
+    return load_metadata_text(decoded)

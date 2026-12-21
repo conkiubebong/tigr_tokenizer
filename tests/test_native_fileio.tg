@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import charset
+import fs
+import sys
+import tokenizer
+from tokenizer import TokenizerError
+from tokenizer.native_fileio import load_bounded
+
+
+def rejects(path: str, cap: int, message: str) -> bool:
+    try:
+        tok = load_bounded(path, cap)
+        print("unexpected vocabulary slots: " + str(tok.vocab_size()))
+    except TokenizerError as error:
+        return str(error) == message
+    return False
+
+
+def test(path: str) -> bool:
+    metadata = "{\"vocab\":{\"<unk>\":0,\"\u00e0\":1,\"\U0001F603\":2}}"
+    data = charset.utf8_encode(metadata)
+    fs.write_bytes(path, data)
+    tok = load_bounded(path, len(data))
+    text = "\u00e0\U0001F603"
+    result = tokenizer.encode(tok, text)
+    if len(result.ids) != 2 or result.ids[0] != 1 or result.ids[1] != 2:
+        return False
+    if result.ends[0] != 2 or result.ends[1] != 6 or tokenizer.decode(tok, result.ids) != text:
+        return False
+    if not rejects(path, len(data) - 1, "tokenizer metadata exceeds file byte limit"):
+        return False
+    if not rejects(path, -1, "tokenizer metadata byte cap must be non-negative"):
+        return False
+    if not rejects("tests", len(data), "tokenizer metadata path is not a regular file"):
+        return False
+
+    # Raw invalid bytes inside an otherwise valid JSON token must fail before parsing.
+    invalid = charset.utf8_encode("{\"vocab\":{\"")
+    invalid.append(192)
+    invalid.append(175)
+    suffix = charset.utf8_encode("\":0}}")
+    for value in suffix:
+        invalid.append(value)
+    fs.write_bytes(path, invalid)
+    if not rejects(path, len(invalid), "tokenizer metadata is not UTF-8 JSON text"):
+        return False
+
+    data.append(0)
+    fs.write_bytes(path, data)
+    return rejects(path, len(data), "tokenizer metadata is not UTF-8 JSON text")
+
+
+args: list[str] = sys.argv
+if len(args) < 2 or args[len(args) - 2] != "--scratch":
+    print("use --scratch with a writable fixture file path")
+    sys.exit(1)
+if not test(args[len(args) - 1]):
+    print("native bounded tokenizer file I/O FAIL")
+    sys.exit(1)
+print("native bounded tokenizer file I/O PASS")

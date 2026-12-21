@@ -55,8 +55,9 @@ The loader checks the top-level fields, rejects duplicate keys and invalid
 syntax, and consumes the whole JSON object. It accepts up to 8388608
 codepoints of metadata, 4096 source codepoints per JSON string and 262144
 merge rules. A malformed or over-limit document raises `TokenizerError`.
-The file convenience API reads the whole file before parsing, so callers
-should bound raw file I/O before using `load_text` for untrusted metadata.
+The file convenience API reads the whole file before parsing. For untrusted
+metadata, use [the optional native reader](../../README.md#optional-native-bounded-file-reader)
+or bound raw file I/O before passing decoded input to `load_text`.
 
 ## What this module does NOT do
 
