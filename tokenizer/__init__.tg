@@ -1,0 +1,58 @@
+# tokenizer/__init__.tg
+#
+# tigr_tokenizer public API: read tokenizer metadata (vocab + BPE merge
+# rules), encode text to token ids with byte-offset spans into the original
+# text, and decode ids back to text.
+#
+# Public API: Tokenizer (from ._bpe), load, load_text, encode, decode.
+# See docs/README.md and docs/vocab-format.md for the file format and the
+# documented scope/limitations (codepoint-level BPE, not byte-level BPE; no
+# vocabulary training in this module).
+
+from ._bpe import Tokenizer, EncodeResult, load_metadata, load_metadata_text
+import charset
+
+
+def _char_byte_offsets(text: str) -> list[int]:
+    """offsets[i] = UTF-8 byte offset of character i in `text`;
+    offsets[len(text)] = total UTF-8 byte length of `text`.
+    Uses tigr_charset's utf8_encode per character rather than reimplementing
+    UTF-8 byte-length arithmetic."""
+    offsets: list[int] = []
+    pos = 0
+    n = len(text)
+    i = 0
+    while i < n:
+        offsets.append(pos)
+        encoded = charset.utf8_encode(text[i])
+        pos = pos + len(encoded)
+        i = i + 1
+    offsets.append(pos)
+    return offsets
+
+
+def load(path: str) -> Tokenizer:
+    """Load vocab + merge metadata from a JSON file (docs/vocab-format.md)."""
+    return load_metadata(path)
+
+
+def load_text(json_text: str) -> Tokenizer:
+    """Load vocab + merge metadata from an in-memory JSON string."""
+    return load_metadata_text(json_text)
+
+
+def encode(tok: Tokenizer, text: str) -> EncodeResult:
+    """Encode `text` to token ids. EncodeResult.starts[i]/.ends[i] are the
+    UTF-8 byte offsets [start, end) of token i in `text`, encoded with
+    tigr_charset.utf8_encode (i.e. offsets are byte positions in the exact
+    UTF-8 bytes `charset.utf8_encode(text)` would produce, not in whatever
+    encoding the text originally came from)."""
+    offsets = _char_byte_offsets(text)
+    return tok.encode(text, offsets)
+
+
+def decode(tok: Tokenizer, ids: list[int]) -> str:
+    """Decode token ids back to text. Unknown/out-of-range ids (including
+    negative ids and ids >= vocab size) decode to the tokenizer's unk_token
+    text rather than failing."""
+    return tok.decode(ids)

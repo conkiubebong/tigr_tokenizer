@@ -1,0 +1,56 @@
+# charset/_windows1252.tg
+#
+# Windows-1252 (WHATWG "windows-1252") encode and decode.
+#
+# The 0x80-0x9F range maps to specific Unicode codepoints per the WHATWG
+# encoding spec (https://encoding.spec.whatwg.org/#windows-1252). All 32
+# entries are stored in _WIN1252_HIGH, indexed by (byte - 0x80).
+# Bytes 0x00-0x7F and 0xA0-0xFF map directly to the same Unicode codepoints.
+#
+# encode: maps codepoints back to bytes. Codepoints outside windows-1252 are
+# replaced with 0x3F ('?') rather than raising (no raise/try convention).
+
+_WIN1252_HIGH: list[int] = [
+    8364, 129, 8218, 402, 8222, 8230, 8224, 8225,
+    710, 8240, 352, 8249, 338, 141, 381, 143,
+    144, 8216, 8217, 8220, 8221, 8226, 8211, 8212,
+    732, 8482, 353, 8250, 339, 157, 382, 376
+]
+
+def win1252_decode(data: list[int]) -> str:
+    """Decode Windows-1252 bytes (list[int]) to a Tigr str."""
+    out = ""
+    for b in data:
+        if b < 0x80:
+            out = out + chr(b)
+        elif b < 0xA0:
+            out = out + chr(_WIN1252_HIGH[b - 0x80])
+        else:
+            out = out + chr(b)
+    return out
+
+def win1252_encode(text: str) -> list[int]:
+    """Encode a Tigr str to Windows-1252 bytes (list[int]).
+    Codepoints not representable in Windows-1252 are replaced with 0x3F ('?')."""
+    out: list[int] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        cp = ord(text[i])
+        if cp < 0x80:
+            out.append(cp)
+        elif cp >= 0xA0 and cp <= 0xFF:
+            out.append(cp)
+        else:
+            # search the 0x80-0x9F table for a matching codepoint
+            j = 0
+            found = False
+            while j < 32 and not found:
+                if _WIN1252_HIGH[j] == cp:
+                    out.append(0x80 + j)
+                    found = True
+                j = j + 1
+            if not found:
+                out.append(0x3F)
+        i = i + 1
+    return out

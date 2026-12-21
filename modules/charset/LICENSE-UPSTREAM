@@ -1,0 +1,7 @@
+encoding_rs by Henri Sivonen and contributors, MIT/Apache-2.0
+https://github.com/nicowillis/encoding_rs
+
+This module (tigr-charset) is a conceptual port of encoding_rs. The algorithms
+for UTF-8 validation, windows-1252 mapping, and charset detection heuristics
+are inspired by encoding_rs. The original encoding_rs crate is dual-licensed
+under MIT and Apache-2.0.

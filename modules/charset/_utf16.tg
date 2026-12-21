@@ -1,0 +1,74 @@
+# charset/_utf16.tg
+#
+# UTF-16LE and UTF-16BE decode for the tigr_charset module.
+#
+# Both decoders skip a leading BOM if present (FF FE for LE, FE FF for BE)
+# and handle surrogate pairs (0xD800-0xDBFF high + 0xDC00-0xDFFF low) for
+# supplementary characters (U+10000 and above). Lone surrogates and truncated
+# pairs are replaced with U+FFFD (no raise/try convention).
+
+def utf16le_decode(data: list[int]) -> str:
+    """Decode UTF-16LE bytes (list[int]) to a Tigr str.
+    Skips a leading BOM (FF FE) if present."""
+    out = ""
+    n = len(data)
+    i = 0
+    if n >= 2 and data[0] == 0xFF and data[1] == 0xFE:
+        i = 2
+    while i + 1 < n:
+        lo = data[i]
+        hi = data[i + 1]
+        unit = lo + hi * 256
+        i = i + 2
+        if unit >= 0xD800 and unit <= 0xDBFF:
+            # high surrogate: needs a low surrogate to follow
+            if i + 1 < n:
+                lo2 = data[i]
+                hi2 = data[i + 1]
+                unit2 = lo2 + hi2 * 256
+                i = i + 2
+                if unit2 >= 0xDC00 and unit2 <= 0xDFFF:
+                    cp = 0x10000 + ((unit - 0xD800) << 10) + (unit2 - 0xDC00)
+                    out = out + chr(cp)
+                else:
+                    out = out + chr(0xFFFD)
+            else:
+                out = out + chr(0xFFFD)
+        elif unit >= 0xDC00 and unit <= 0xDFFF:
+            # lone low surrogate
+            out = out + chr(0xFFFD)
+        else:
+            out = out + chr(unit)
+    return out
+
+def utf16be_decode(data: list[int]) -> str:
+    """Decode UTF-16BE bytes (list[int]) to a Tigr str.
+    Skips a leading BOM (FE FF) if present."""
+    out = ""
+    n = len(data)
+    i = 0
+    if n >= 2 and data[0] == 0xFE and data[1] == 0xFF:
+        i = 2
+    while i + 1 < n:
+        hi = data[i]
+        lo = data[i + 1]
+        unit = hi * 256 + lo
+        i = i + 2
+        if unit >= 0xD800 and unit <= 0xDBFF:
+            if i + 1 < n:
+                hi2 = data[i]
+                lo2 = data[i + 1]
+                unit2 = hi2 * 256 + lo2
+                i = i + 2
+                if unit2 >= 0xDC00 and unit2 <= 0xDFFF:
+                    cp = 0x10000 + ((unit - 0xD800) << 10) + (unit2 - 0xDC00)
+                    out = out + chr(cp)
+                else:
+                    out = out + chr(0xFFFD)
+            else:
+                out = out + chr(0xFFFD)
+        elif unit >= 0xDC00 and unit <= 0xDFFF:
+            out = out + chr(0xFFFD)
+        else:
+            out = out + chr(unit)
+    return out

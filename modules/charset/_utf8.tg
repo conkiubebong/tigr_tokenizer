@@ -1,0 +1,137 @@
+# charset/_utf8.tg
+#
+# UTF-8 encode and decode for the tigr_charset module.
+#
+# decode: parse 1-4 byte UTF-8 sequences from list[int] bytes into a Tigr str
+# via chr(). Invalid sequences are replaced with U+FFFD (replacement character)
+# so the function never hard-fails (no raise/try - see KNOWN_COMPILER_GAPS.md
+# gaps #3/#4 on raise/try; this module uses the established silent-substitution
+# convention shared by tigr_base64, tigr_binformat, and others).
+#
+# encode: use ord() on each Tigr str character and build the UTF-8 multi-byte
+# sequence. All Tigr str characters are Unicode codepoints, so every char can be
+# encoded without error.
+
+def utf8_decode(data: list[int]) -> str:
+    """Decode UTF-8 bytes (list[int]) to a Tigr str.
+    Invalid byte sequences are replaced with U+FFFD."""
+    out = ""
+    n = len(data)
+    i = 0
+    while i < n:
+        b0 = data[i]
+        if b0 < 0x80:
+            # single-byte sequence (ASCII)
+            out = out + chr(b0)
+            i = i + 1
+        elif (b0 & 0xE0) == 0xC0:
+            # two-byte sequence
+            if i + 1 < n:
+                b1 = data[i + 1]
+                if (b1 & 0xC0) == 0x80:
+                    cp = ((b0 & 0x1F) << 6) | (b1 & 0x3F)
+                    out = out + chr(cp)
+                    i = i + 2
+                else:
+                    out = out + chr(0xFFFD)
+                    i = i + 1
+            else:
+                out = out + chr(0xFFFD)
+                i = i + 1
+        elif (b0 & 0xF0) == 0xE0:
+            # three-byte sequence
+            if i + 2 < n:
+                b1 = data[i + 1]
+                b2 = data[i + 2]
+                if (b1 & 0xC0) == 0x80 and (b2 & 0xC0) == 0x80:
+                    cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F)
+                    out = out + chr(cp)
+                    i = i + 3
+                else:
+                    out = out + chr(0xFFFD)
+                    i = i + 1
+            else:
+                out = out + chr(0xFFFD)
+                i = i + 1
+        elif (b0 & 0xF8) == 0xF0:
+            # four-byte sequence
+            if i + 3 < n:
+                b1 = data[i + 1]
+                b2 = data[i + 2]
+                b3 = data[i + 3]
+                if (b1 & 0xC0) == 0x80 and (b2 & 0xC0) == 0x80 and (b3 & 0xC0) == 0x80:
+                    cp = ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F)
+                    out = out + chr(cp)
+                    i = i + 4
+                else:
+                    out = out + chr(0xFFFD)
+                    i = i + 1
+            else:
+                out = out + chr(0xFFFD)
+                i = i + 1
+        else:
+            # invalid lead byte
+            out = out + chr(0xFFFD)
+            i = i + 1
+    return out
+
+def utf8_encode(text: str) -> list[int]:
+    """Encode a Tigr str to UTF-8 bytes (list[int]).
+    All Tigr str characters are valid Unicode codepoints, so encoding never fails."""
+    out: list[int] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        cp = ord(text[i])
+        if cp < 0x80:
+            out.append(cp)
+        elif cp < 0x800:
+            out.append(0xC0 | (cp >> 6))
+            out.append(0x80 | (cp & 0x3F))
+        elif cp < 0x10000:
+            out.append(0xE0 | (cp >> 12))
+            out.append(0x80 | ((cp >> 6) & 0x3F))
+            out.append(0x80 | (cp & 0x3F))
+        else:
+            out.append(0xF0 | (cp >> 18))
+            out.append(0x80 | ((cp >> 12) & 0x3F))
+            out.append(0x80 | ((cp >> 6) & 0x3F))
+            out.append(0x80 | (cp & 0x3F))
+        i = i + 1
+    return out
+
+def _utf8_check(data: list[int]) -> bool:
+    """Internal: check if data is valid UTF-8. Used by _detect.tg via is_utf8."""
+    n = len(data)
+    i = 0
+    while i < n:
+        b0 = data[i]
+        if b0 < 0x80:
+            i = i + 1
+        elif (b0 & 0xE0) == 0xC0:
+            if i + 1 >= n:
+                return False
+            b1 = data[i + 1]
+            if (b1 & 0xC0) != 0x80:
+                return False
+            i = i + 2
+        elif (b0 & 0xF0) == 0xE0:
+            if i + 2 >= n:
+                return False
+            b1 = data[i + 1]
+            b2 = data[i + 2]
+            if (b1 & 0xC0) != 0x80 or (b2 & 0xC0) != 0x80:
+                return False
+            i = i + 3
+        elif (b0 & 0xF8) == 0xF0:
+            if i + 3 >= n:
+                return False
+            b1 = data[i + 1]
+            b2 = data[i + 2]
+            b3 = data[i + 3]
+            if (b1 & 0xC0) != 0x80 or (b2 & 0xC0) != 0x80 or (b3 & 0xC0) != 0x80:
+                return False
+            i = i + 4
+        else:
+            return False
+    return True

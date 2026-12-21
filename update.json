@@ -1,0 +1,26 @@
+{
+  "name": "tigr_tokenizer",
+  "description": "BPE tokenizer MVP for Tigr: read vocab/merge metadata, encode/decode, UTF-8 byte-offset mapping, unknown-token and overflow handling. Not released - local development only.",
+  "summary": "Codepoint-level BPE encode/decode with byte-offset mapping, for bilingual (Vietnamese/English) and mixed text.",
+  "domain": "text",
+  "use_when": "Encode/decode text against a given BPE vocab+merges file and need exact UTF-8 byte offsets per token.",
+  "keywords": [
+    "tokenizer",
+    "bpe",
+    "encode",
+    "decode",
+    "utf-8",
+    "vietnamese",
+    "offsets"
+  ],
+  "imports": [
+    "tokenizer"
+  ],
+  "latest": "v0.1.0-dev",
+  "versions": {},
+  "verified_targets": [],
+  "dependencies": {
+    "tigr_charset": "v0.2.1 (vendored copy under modules/charset/, not daomai-installed)"
+  },
+  "status": "NOT RELEASED: created locally per F03 task scope (TigrAI/TANN blueprint wave P1). No GitHub repo, no daomai install, no tag/zip/sha256 published. Do not treat 'latest'/'versions' above as real release metadata."
+}

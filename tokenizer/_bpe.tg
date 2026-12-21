@@ -1,0 +1,254 @@
+# tokenizer/_bpe.tg
+#
+# BPE encode/decode MVP for tigr_tokenizer.
+#
+# Scope (documented limitation, see docs/vocab-format.md and the top-level
+# README): this is a *codepoint-level* BPE, not GPT-2-style byte-level BPE.
+# The base symbol unit is one Unicode codepoint (one Tigr `str` character),
+# not one raw byte. That keeps Vietnamese precomposed characters (each one
+# codepoint under NFC, e.g. "ệ" = U+1EC7) and ASCII English letters as single
+# mergeable symbols, and keeps the UTF-8 byte-offset bookkeeping simple and
+# exact. It does mean this tokenizer cannot tokenize *arbitrary* byte
+# sequences the way a byte-level BPE can - only text that decodes to valid
+# Unicode text. No training code here either: `load_metadata` only loads a
+# vocab + merge list that something else (a human, or a future trainer)
+# produced; see docs/vocab-format.md.
+#
+# Pretokenization: a maximal run of "word" codepoints (ASCII letter, ASCII
+# digit, or any codepoint >= 0x80 - i.e. all non-ASCII text, which covers
+# Vietnamese diacritics without needing a Unicode category table) is one
+# BPE-mergeable segment. Every other codepoint (space, punctuation, ASCII
+# symbols) is its own 1-codepoint segment. This is a simplification over
+# real-world BPE pretokenizers (no regex splitting on contractions etc.) but
+# keeps decode an exact concatenation of token strings, so round-trips are
+# exact whenever every codepoint resolves to a vocab entry.
+
+from ._vocabjson import find_string_field, find_int_field, find_object_field_start
+from ._vocabjson import parse_string_int_map, parse_pair_array
+
+import fs
+
+PAIR_SEP: str = "\x01"
+
+
+def _is_word_char(ch: str) -> bool:
+    cp = ord(ch)
+    if cp >= 0x80:
+        return True
+    if cp >= 48 and cp <= 57:  # '0'..'9'
+        return True
+    if cp >= 65 and cp <= 90:  # 'A'..'Z'
+        return True
+    if cp >= 97 and cp <= 122:  # 'a'..'z'
+        return True
+    return False
+
+
+class EncodeResult:
+    ids: list[int]
+    starts: list[int]
+    ends: list[int]
+
+    def __init__(self) -> None:
+        self.ids = []
+        self.starts = []
+        self.ends = []
+
+
+class Tokenizer:
+    version: str
+    normalization: str
+    unk_token: str
+    unk_id: int
+    max_tokens: int
+    vocab: dict[str, int]
+    id_to_token: list[str]
+    merge_ranks: dict[str, int]
+
+    def __init__(self) -> None:
+        self.version = ""
+        self.normalization = "none"
+        self.unk_token = "<unk>"
+        self.unk_id = 0
+        self.max_tokens = 0
+        self.vocab = {}
+        self.id_to_token = []
+        self.merge_ranks = {}
+
+    def vocab_size(self) -> int:
+        return len(self.id_to_token)
+
+    def token_to_id(self, token: str) -> int:
+        """-1 when `token` is not in the vocabulary."""
+        if token in self.vocab:
+            return self.vocab[token]
+        return -1
+
+    def id_to_token_str(self, token_id: int) -> str:
+        """Returns the unk token text for any id outside [0, vocab_size),
+        including negative ids - overflow/out-of-range ids never crash."""
+        if token_id < 0 or token_id >= len(self.id_to_token):
+            return self.unk_token
+        return self.id_to_token[token_id]
+
+    def _merge_rank(self, a: str, b: str) -> int:
+        """-1 when the pair (a, b) has no merge rule."""
+        key = a + PAIR_SEP + b
+        if key in self.merge_ranks:
+            return self.merge_ranks[key]
+        return -1
+
+    def _bpe_merge(self, chars: list[str]) -> list[str]:
+        symbols: list[str] = []
+        ci = 0
+        cn = len(chars)
+        while ci < cn:
+            symbols.append(chars[ci])
+            ci = ci + 1
+        if len(symbols) <= 1:
+            return symbols
+        changed = True
+        while changed and len(symbols) > 1:
+            changed = False
+            best_rank = -1
+            best_i = -1
+            k = 0
+            m = len(symbols) - 1
+            while k < m:
+                rank = self._merge_rank(symbols[k], symbols[k + 1])
+                if rank >= 0 and (best_i == -1 or rank < best_rank):
+                    best_rank = rank
+                    best_i = k
+                k = k + 1
+            if best_i != -1:
+                merged = symbols[best_i] + symbols[best_i + 1]
+                new_symbols: list[str] = []
+                p = 0
+                total = len(symbols)
+                while p < total:
+                    if p == best_i:
+                        new_symbols.append(merged)
+                        p = p + 2
+                    else:
+                        new_symbols.append(symbols[p])
+                        p = p + 1
+                symbols = new_symbols
+                changed = True
+        return symbols
+
+    def _encode_segment(self, text: str, start_char: int, end_char: int,
+                         char_byte_offsets: list[int],
+                         ids: list[int], starts: list[int], ends: list[int]) -> None:
+        chars: list[str] = []
+        c = start_char
+        while c < end_char:
+            chars.append(text[c])
+            c = c + 1
+        symbols = self._bpe_merge(chars)
+        char_i = start_char
+        s = 0
+        n_sym = len(symbols)
+        while s < n_sym:
+            sym = symbols[s]
+            sym_char_len = len(sym)
+            byte_start = char_byte_offsets[char_i]
+            byte_end = char_byte_offsets[char_i + sym_char_len]
+            tok_id = self.token_to_id(sym)
+            if tok_id < 0:
+                tok_id = self.unk_id
+            ids.append(tok_id)
+            starts.append(byte_start)
+            ends.append(byte_end)
+            char_i = char_i + sym_char_len
+            s = s + 1
+
+    def encode(self, text: str, char_byte_offsets: list[int]) -> EncodeResult:
+        """`char_byte_offsets` must have length len(text) + 1: byte offset of
+        each character plus the total byte length at the end. Building this
+        from the UTF-8 codec is the caller's job (see tokenizer/__init__.tg
+        encode()), so this class has no charset dependency of its own."""
+        result = EncodeResult()
+        n = len(text)
+        i = 0
+        while i < n:
+            if _is_word_char(text[i]):
+                j = i
+                while j < n and _is_word_char(text[j]):
+                    j = j + 1
+                self._encode_segment(text, i, j, char_byte_offsets, result.ids, result.starts, result.ends)
+                i = j
+            else:
+                self._encode_segment(text, i, i + 1, char_byte_offsets, result.ids, result.starts, result.ends)
+                i = i + 1
+        return result
+
+    def decode(self, ids: list[int]) -> str:
+        out = ""
+        i = 0
+        n = len(ids)
+        while i < n:
+            out = out + self.id_to_token_str(ids[i])
+            i = i + 1
+        return out
+
+
+def load_metadata_text(json_text: str) -> Tokenizer:
+    tok = Tokenizer()
+    tok.version = find_string_field(json_text, "version", "")
+    tok.normalization = find_string_field(json_text, "normalization", "none")
+    tok.unk_token = find_string_field(json_text, "unk_token", "<unk>")
+    tok.max_tokens = find_int_field(json_text, "max_tokens", 0)
+
+    vocab_start = find_object_field_start(json_text, "vocab")
+    if vocab_start >= 0:
+        keys: list[str] = []
+        values: list[int] = []
+        _after = parse_string_int_map(json_text, vocab_start, keys, values)
+        vocab: dict[str, int] = {}
+        max_id = -1
+        i = 0
+        n = len(values)
+        while i < n:
+            vocab[keys[i]] = values[i]
+            if values[i] > max_id:
+                max_id = values[i]
+            i = i + 1
+        tok.vocab = vocab
+        size = max_id + 1
+        table: list[str] = []
+        i = 0
+        while i < size:
+            table.append("")
+            i = i + 1
+        i = 0
+        while i < n:
+            table[values[i]] = keys[i]
+            i = i + 1
+        tok.id_to_token = table
+
+    tok.unk_id = tok.token_to_id(tok.unk_token)
+    if tok.unk_id < 0:
+        tok.unk_id = 0
+
+    merges_start = find_object_field_start(json_text, "merges")
+    if merges_start >= 0:
+        firsts: list[str] = []
+        seconds: list[str] = []
+        _after2 = parse_pair_array(json_text, merges_start, firsts, seconds)
+        ranks: dict[str, int] = {}
+        i = 0
+        n2 = len(firsts)
+        while i < n2:
+            ranks[firsts[i] + PAIR_SEP + seconds[i]] = i
+            i = i + 1
+        tok.merge_ranks = ranks
+
+    return tok
+
+
+def load_metadata(path: str) -> Tokenizer:
+    """Read a tigr_tokenizer vocab/merge metadata file (docs/vocab-format.md)
+    from disk and build a Tokenizer. Uses the built-in `fs` module, not any
+    tigr-anything filesystem package."""
+    json_text = fs.read_text(path)
+    return load_metadata_text(json_text)

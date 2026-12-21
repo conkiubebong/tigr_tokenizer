@@ -1,0 +1,130 @@
+# tests/test_tokenizer.tg
+#
+# Tests for tigr_tokenizer: metadata load, BPE encode/decode round trip,
+# byte-offset mapping, mixed Vietnamese/English text, unknown-token and
+# overflow handling.
+#
+# Run from the repo root with:
+#   daomai run --strict --path . --path modules tests\test_tokenizer.tg
+
+import tokenizer
+import charset
+
+
+def run() -> bool:
+    ok = True
+
+    fixture_path = "tests/fixtures/mixed_vi_en.vocab.json"
+    tok = tokenizer.load(fixture_path)
+
+    if tok.version != "tigr_tokenizer.vocab.v1":
+        print("FAIL version got=" + tok.version)
+        ok = False
+
+    if tok.normalization != "none":
+        print("FAIL normalization got=" + tok.normalization)
+        ok = False
+
+    if tok.unk_token != "<unk>":
+        print("FAIL unk_token got=" + tok.unk_token)
+        ok = False
+
+    if tok.vocab_size() != 30:
+        print("FAIL vocab_size got=" + str(tok.vocab_size()))
+        ok = False
+
+    # --- mixed Vietnamese/English round trip + BPE merges fire ---
+
+    text = "Xin ch\u00e0o, t\u00f4i l\u00e0 AI. I understand English too."
+    result = tokenizer.encode(tok, text)
+
+    decoded = tokenizer.decode(tok, result.ids)
+    if decoded != text:
+        print("FAIL roundtrip_mismatch")
+        print("  expected: " + text)
+        print("  got:      " + decoded)
+        ok = False
+
+    # Merges must actually have fired: fewer tokens than characters.
+    if len(result.ids) >= len(text):
+        print("FAIL no_merges_fired tokens=" + str(len(result.ids)) + " chars=" + str(len(text)))
+        ok = False
+
+    # "Xin" -> "X" + "in" (one merge): first two ids are X(1) and in(24).
+    if result.ids[0] != 1 or result.ids[1] != 24:
+        print("FAIL xin_merge got=" + str(result.ids[0]) + "," + str(result.ids[1]))
+        ok = False
+
+    # --- offset mapping: every token's byte span, re-decoded through UTF-8,
+    # must equal the token's own text ---
+
+    utf8_bytes = charset.utf8_encode(text)
+    i = 0
+    n_tok = len(result.ids)
+    while i < n_tok:
+        span: list[int] = utf8_bytes[result.starts[i]:result.ends[i]]
+        span_text = charset.utf8_decode(span)
+        one_id: list[int] = [result.ids[i]]
+        expected_text = tokenizer.decode(tok, one_id)
+        if span_text != expected_text:
+            print("FAIL offset_mismatch at " + str(i) + " got=" + span_text + " want=" + expected_text)
+            ok = False
+        i = i + 1
+
+    # Offsets must be contiguous and cover the whole byte range of the text.
+    if result.starts[0] != 0:
+        print("FAIL offsets_not_starting_at_zero")
+        ok = False
+    if result.ends[n_tok - 1] != len(utf8_bytes):
+        print("FAIL offsets_not_covering_whole_text got=" + str(result.ends[n_tok - 1]) + " want=" + str(len(utf8_bytes)))
+        ok = False
+    j = 0
+    while j < n_tok - 1:
+        if result.ends[j] != result.starts[j + 1]:
+            print("FAIL offsets_not_contiguous at " + str(j))
+            ok = False
+        j = j + 1
+
+    # --- unknown-token handling: a codepoint absent from the vocab ---
+
+    unknown_text = "x\u00fc"  # "x" (in vocab, lowercase, no merge) + U+00FC (not in vocab)
+    unk_result = tokenizer.encode(tok, unknown_text)
+    # "x" itself is also not in this fixture's vocab (only uppercase "X" is),
+    # so both codepoints should fall back to unk_id.
+    if unk_result.ids[0] != tok.unk_id or unk_result.ids[1] != tok.unk_id:
+        print("FAIL unknown_token_not_mapped_to_unk got=" + str(unk_result.ids))
+        ok = False
+    # Offsets for unknown tokens must still be valid, non-degenerate byte spans.
+    if unk_result.starts[0] != 0 or unk_result.ends[0] != 1:
+        print("FAIL unknown_token_offset_x")
+        ok = False
+    if unk_result.starts[1] != 1 or unk_result.ends[1] != 3:
+        print("FAIL unknown_token_offset_u_umlaut got=" + str(unk_result.starts[1]) + "," + str(unk_result.ends[1]))
+        ok = False
+
+    # --- overflow / out-of-range id handling on decode ---
+
+    overflow_ids: list[int] = [999999999]
+    overflow_decoded = tokenizer.decode(tok, overflow_ids)
+    if overflow_decoded != tok.unk_token:
+        print("FAIL overflow_id_not_unk got=" + overflow_decoded)
+        ok = False
+
+    negative_ids: list[int] = [-1]
+    negative_decoded = tokenizer.decode(tok, negative_ids)
+    if negative_decoded != tok.unk_token:
+        print("FAIL negative_id_not_unk got=" + negative_decoded)
+        ok = False
+
+    # Decoding a mix of valid and overflowing ids must not crash and must only
+    # substitute the bad one.
+    mixed_ids: list[int] = [1, 24, 999999999, 4]
+    mixed_decode = tokenizer.decode(tok, mixed_ids)
+    if mixed_decode != "Xin<unk> ":
+        print("FAIL mixed_overflow_decode got=" + mixed_decode)
+        ok = False
+
+    return ok
+
+
+print("ALL OK: " + str(run()))

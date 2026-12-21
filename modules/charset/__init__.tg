@@ -1,0 +1,55 @@
+# charset/__init__.tg
+#
+# tigr_charset public API: charset detection and transcoding.
+# Port of encoding_rs concepts (Mozilla, MIT/Apache-2.0).
+#
+# Public functions: detect, decode, encode, transcode, is_utf8, sniff_bom.
+# Encoding name constants: UTF_8, UTF_16LE, UTF_16BE, LATIN_1, GBK, GB18030,
+# SHIFT_JIS, EUC_JP, EUC_KR, BIG5.
+
+from ._utf8 import utf8_decode, utf8_encode
+from ._utf16 import utf16le_decode, utf16be_decode
+from ._windows1252 import win1252_decode, win1252_encode
+from ._detect import detect, sniff_bom, is_utf8
+
+# Encoding name constants (WHATWG labels)
+UTF_8: str = "UTF-8"
+UTF_16LE: str = "UTF-16LE"
+UTF_16BE: str = "UTF-16BE"
+LATIN_1: str = "windows-1252"
+GBK: str = "GBK"
+GB18030: str = "gb18030"
+SHIFT_JIS: str = "Shift_JIS"
+EUC_JP: str = "EUC-JP"
+EUC_KR: str = "EUC-KR"
+BIG5: str = "Big5"
+
+def decode(data: list[int], encoding: str) -> str:
+    """Decode bytes to a Tigr str using the named encoding.
+    Supported: 'UTF-8', 'windows-1252', 'UTF-16LE', 'UTF-16BE'.
+    Returns '' for unsupported encodings (no raise/try convention)."""
+    if encoding == "UTF-8":
+        return utf8_decode(data)
+    if encoding == "windows-1252":
+        return win1252_decode(data)
+    if encoding == "UTF-16LE":
+        return utf16le_decode(data)
+    if encoding == "UTF-16BE":
+        return utf16be_decode(data)
+    return ""
+
+def encode(text: str, encoding: str) -> list[int]:
+    """Encode a Tigr str to bytes using the named encoding.
+    Supported: 'UTF-8', 'windows-1252'.
+    Returns [] for unsupported encodings (no raise/try convention)."""
+    if encoding == "UTF-8":
+        return utf8_encode(text)
+    if encoding == "windows-1252":
+        return win1252_encode(text)
+    out: list[int] = []
+    return out
+
+def transcode(data: list[int], from_enc: str, to_enc: str) -> list[int]:
+    """Transcode bytes from one encoding to another: decode(data, from_enc)
+    then encode the result with to_enc."""
+    return encode(decode(data, from_enc), to_enc)
