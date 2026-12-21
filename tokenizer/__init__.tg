@@ -4,12 +4,13 @@
 # rules), encode text to token ids with byte-offset spans into the original
 # text, and decode ids back to text.
 #
-# Public API: Tokenizer (from ._bpe), load, load_text, encode, decode.
+# Public API: Tokenizer, EncodeResult, TokenizerError, load, load_text, encode, decode.
 # See docs/README.md and docs/vocab-format.md for the file format and the
 # documented scope/limitations (codepoint-level BPE, not byte-level BPE; no
 # vocabulary training in this module).
 
 from ._bpe import Tokenizer, EncodeResult, load_metadata, load_metadata_text
+from ._vocabjson import TokenizerError
 import charset
 
 
@@ -32,12 +33,12 @@ def _char_byte_offsets(text: str) -> list[int]:
 
 
 def load(path: str) -> Tokenizer:
-    """Load vocab + merge metadata from a JSON file (docs/vocab-format.md)."""
+    """Read a trusted local file and validate its metadata (docs/vocab-format.md)."""
     return load_metadata(path)
 
 
 def load_text(json_text: str) -> Tokenizer:
-    """Load vocab + merge metadata from an in-memory JSON string."""
+    """Load metadata from an in-memory JSON string, raising TokenizerError for invalid input."""
     return load_metadata_text(json_text)
 
 

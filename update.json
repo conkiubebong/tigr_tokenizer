@@ -1,6 +1,6 @@
 {
   "name": "tigr_tokenizer",
-  "description": "BPE tokenizer MVP for Tigr: read vocab/merge metadata, encode/decode, UTF-8 byte-offset mapping, unknown-token and overflow handling. Not released - local development only.",
+  "description": "Codepoint BPE tokenizer for Tigr with validated, bounded vocabulary metadata, UTF-8 byte offsets, and unknown-token fallback. Local development only.",
   "summary": "Codepoint-level BPE encode/decode with byte-offset mapping, for bilingual (Vietnamese/English) and mixed text.",
   "domain": "text",
   "use_when": "Encode/decode text against a given BPE vocab+merges file and need exact UTF-8 byte offsets per token.",

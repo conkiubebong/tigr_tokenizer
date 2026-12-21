@@ -1,14 +1,27 @@
-# tokenizer/_vocabjson.tg
-#
-# Minimal, strict-subset JSON reader for tigr_tokenizer vocab/merge metadata
-# files only. This is NOT a general JSON library: it accepts exactly the
-# shapes documented in docs/vocab-format.md (a top-level object whose values
-# are strings, ints, or arrays of strings / 2-element string arrays, plus one
-# nested object of string->int for "vocab"). A real JSON module exists only
-# as a compiler-bundled module under E:\github\Tigr\modules\tigr_json (not a
-# released tigr-anything package); depending on it here would need
-# `daomai install`, which this task's constraints forbid. This parser is
-# intentionally small and bounded instead of a general-purpose one.
+"""Strict JSON reader for the tokenizer metadata subset."""
+
+MAX_METADATA_CODEPOINTS: int = 8388608
+MAX_VOCAB_SLOTS: int = 262144
+MAX_MERGES: int = 262144
+MAX_STRING_CODEPOINTS: int = 4096
+
+
+class TokenizerError(Exception):
+    """Invalid tokenizer metadata."""
+
+
+class Metadata:
+    version: str
+    normalization: str
+    unk_token: str
+    max_tokens: int
+
+    def __init__(self) -> None:
+        self.version = ""
+        self.normalization = "none"
+        self.unk_token = "<unk>"
+        self.max_tokens = 0
+
 
 def _skip_ws(s: str, i: int) -> int:
     n = len(s)
@@ -21,156 +34,189 @@ def _skip_ws(s: str, i: int) -> int:
     return i
 
 
+def _at(s: str, i: int, token: str) -> bool:
+    return i < len(s) and s[i] == token
+
+
+def _expect(s: str, i: int, token: str) -> int:
+    i = _skip_ws(s, i)
+    if not _at(s, i, token):
+        raise TokenizerError("expected " + token + " in tokenizer metadata")
+    return _skip_ws(s, i + 1)
+
+
+def _hex4(s: str, i: int) -> int:
+    if i + 4 > len(s):
+        raise TokenizerError("truncated Unicode escape")
+    cp = 0
+    end = i + 4
+    while i < end:
+        c = ord(s[i])
+        if c >= 48 and c <= 57:
+            cp = cp * 16 + c - 48
+        elif c >= 65 and c <= 70:
+            cp = cp * 16 + c - 55
+        elif c >= 97 and c <= 102:
+            cp = cp * 16 + c - 87
+        else:
+            raise TokenizerError("invalid Unicode escape")
+        i = i + 1
+    return cp
+
+
 def _parse_string(s: str, i: int) -> tuple[str, int]:
-    """Parse a JSON string starting at s[i] == '"'. Returns (value, next_index)."""
+    if not _at(s, i, "\""):
+        raise TokenizerError("expected string in tokenizer metadata")
     n = len(s)
     i = i + 1
+    start = i
     out = ""
     while i < n:
+        if i - start > MAX_STRING_CODEPOINTS:
+            raise TokenizerError("metadata string exceeds size limit")
         c = s[i]
         if c == "\"":
             return out, i + 1
-        if c == "\\" and i + 1 < n:
-            e = s[i + 1]
+        if ord(c) < 32:
+            raise TokenizerError("unescaped control character")
+        if c == "\\":
+            i = i + 1
+            if i >= n:
+                raise TokenizerError("truncated escape")
+            e = s[i]
             if e == "n":
                 out = out + "\n"
             elif e == "t":
                 out = out + "\t"
             elif e == "r":
                 out = out + "\r"
-            elif e == "\"":
-                out = out + "\""
-            elif e == "\\":
-                out = out + "\\"
-            elif e == "/":
-                out = out + "/"
-            elif e == "u" and i + 5 < n:
-                hex4 = s[i + 2:i + 6]
-                cp = int(hex4, 16)
-                out = out + chr(cp)
-                i = i + 4
-            else:
+            elif e == "b":
+                out = out + chr(8)
+            elif e == "f":
+                out = out + chr(12)
+            elif e == "\"" or e == "\\" or e == "/":
                 out = out + e
-            i = i + 2
+            elif e == "u":
+                cp = _hex4(s, i + 1)
+                i = i + 4
+                if cp >= 55296 and cp <= 56319:
+                    if not _at(s, i + 1, "\\") or not _at(s, i + 2, "u"):
+                        raise TokenizerError("unpaired high surrogate")
+                    low = _hex4(s, i + 3)
+                    if low < 56320 or low > 57343:
+                        raise TokenizerError("invalid low surrogate")
+                    cp = 65536 + (cp - 55296) * 1024 + low - 56320
+                    i = i + 6
+                elif cp >= 56320 and cp <= 57343:
+                    raise TokenizerError("unpaired low surrogate")
+                out = out + chr(cp)
+            else:
+                raise TokenizerError("invalid string escape")
         else:
             out = out + c
-            i = i + 1
-    return out, i
+        i = i + 1
+    raise TokenizerError("unterminated string")
 
 
-def _parse_int(s: str, i: int) -> tuple[int, int]:
-    n = len(s)
-    start = i
-    if i < n and s[i] == "-":
+def _is_digit(s: str, i: int) -> bool:
+    return i < len(s) and s[i] >= "0" and s[i] <= "9"
+
+
+def _parse_uint(s: str, i: int) -> tuple[int, int]:
+    if not _is_digit(s, i):
+        raise TokenizerError("expected non-negative integer")
+    if _at(s, i, "0") and _is_digit(s, i + 1):
+        raise TokenizerError("leading zero in integer")
+    value = 0
+    while _is_digit(s, i):
+        value = value * 10 + ord(s[i]) - 48
+        if value > MAX_VOCAB_SLOTS:
+            raise TokenizerError("integer exceeds vocabulary limit")
         i = i + 1
-    while i < n and s[i] >= "0" and s[i] <= "9":
-        i = i + 1
-    value = int(s[start:i])
     return value, i
 
 
-def parse_string_int_map(s: str, i: int, keys: list[str], values: list[int]) -> int:
-    """Parse a JSON object {"k": int, ...} starting at s[i] == '{'.
-    Appends into caller-owned `keys`/`values` (a list cannot be a tuple
-    element in this compiler yet - E0390) and returns the next index."""
-    i = _skip_ws(s, i + 1)
-    n = len(s)
-    if i < n and s[i] == "}":
+def _parse_vocab(s: str, i: int, keys: list[str], values: list[int]) -> int:
+    i = _expect(s, i, "{")
+    if _at(s, i, "}"):
         return i + 1
     while True:
-        i = _skip_ws(s, i)
         key, i = _parse_string(s, i)
-        i = _skip_ws(s, i)
-        i = i + 1  # ':'
-        i = _skip_ws(s, i)
-        val, i = _parse_int(s, i)
+        i = _expect(s, i, ":")
+        value, i = _parse_uint(s, i)
+        if len(keys) >= MAX_VOCAB_SLOTS:
+            raise TokenizerError("too many vocabulary entries")
         keys.append(key)
-        values.append(val)
+        values.append(value)
         i = _skip_ws(s, i)
-        if i < n and s[i] == ",":
-            i = i + 1
-        else:
-            break
-    i = _skip_ws(s, i)
-    i = i + 1  # '}'
-    return i
+        if _at(s, i, "}"):
+            return i + 1
+        i = _expect(s, i, ",")
 
 
-def parse_pair_array(s: str, i: int, firsts: list[str], seconds: list[str]) -> int:
-    """Parse a JSON array of 2-element string arrays: [["a","b"], ["c","d"]].
-    Appends into caller-owned `firsts`/`seconds` and returns the next index."""
-    i = _skip_ws(s, i + 1)
-    n = len(s)
-    if i < n and s[i] == "]":
+def _parse_merges(s: str, i: int, firsts: list[str], seconds: list[str]) -> int:
+    i = _expect(s, i, "[")
+    if _at(s, i, "]"):
         return i + 1
     while True:
-        i = _skip_ws(s, i)
-        i = i + 1  # '['
-        i = _skip_ws(s, i)
-        a, i = _parse_string(s, i)
-        i = _skip_ws(s, i)
-        i = i + 1  # ','
-        i = _skip_ws(s, i)
-        b, i = _parse_string(s, i)
-        i = _skip_ws(s, i)
-        i = i + 1  # ']'
-        firsts.append(a)
-        seconds.append(b)
-        i = _skip_ws(s, i)
-        if i < n and s[i] == ",":
-            i = i + 1
+        i = _expect(s, i, "[")
+        first, i = _parse_string(s, i)
+        i = _expect(s, i, ",")
+        second, i = _parse_string(s, i)
+        i = _expect(s, i, "]")
+        if len(firsts) >= MAX_MERGES:
+            raise TokenizerError("too many merge rules")
+        firsts.append(first)
+        seconds.append(second)
+        if _at(s, i, "]"):
+            return i + 1
+        i = _expect(s, i, ",")
+
+
+def _parse_field(s: str, i: int, key: str, metadata: Metadata,
+                 keys: list[str], values: list[int],
+                 firsts: list[str], seconds: list[str]) -> int:
+    if key == "vocab":
+        return _parse_vocab(s, i, keys, values)
+    if key == "merges":
+        return _parse_merges(s, i, firsts, seconds)
+    if key == "max_tokens":
+        limit, i = _parse_uint(s, i)
+        metadata.max_tokens = limit
+        return i
+    if key == "version" or key == "normalization" or key == "unk_token":
+        value, i = _parse_string(s, i)
+        if key == "version":
+            metadata.version = value
+        elif key == "normalization":
+            metadata.normalization = value
         else:
+            metadata.unk_token = value
+        return i
+    raise TokenizerError("unknown tokenizer metadata field")
+
+
+def parse_metadata(s: str, keys: list[str], values: list[int],
+                   firsts: list[str], seconds: list[str]) -> Metadata:
+    if len(s) > MAX_METADATA_CODEPOINTS:
+        raise TokenizerError("tokenizer metadata exceeds size limit")
+    metadata = Metadata()
+    seen: dict[str, int] = {}
+    i = _expect(s, 0, "{")
+    while not _at(s, i, "}"):
+        key, i = _parse_string(s, i)
+        if key in seen:
+            raise TokenizerError("duplicate tokenizer metadata field")
+        seen[key] = 1
+        i = _expect(s, i, ":")
+        i = _skip_ws(s, _parse_field(s, i, key, metadata, keys, values, firsts, seconds))
+        if _at(s, i, "}"):
             break
-    i = _skip_ws(s, i)
-    i = i + 1  # ']'
-    return i
-
-
-def find_string_field(s: str, key: str, default_value: str) -> str:
-    """Find a top-level `"key": "value"` string field anywhere in s.
-    Bounded single-pass scan used only for the handful of scalar metadata
-    fields (version, normalization, unk_token); not a general JSON query."""
-    needle = "\"" + key + "\""
-    idx = s.find(needle)
-    if idx < 0:
-        return default_value
-    i = idx + len(needle)
-    n = len(s)
-    i = _skip_ws(s, i)
-    if i < n and s[i] == ":":
-        i = i + 1
-    i = _skip_ws(s, i)
-    if i < n and s[i] == "\"":
-        value, _after = _parse_string(s, i)
-        return value
-    return default_value
-
-
-def find_int_field(s: str, key: str, default_value: int) -> int:
-    needle = "\"" + key + "\""
-    idx = s.find(needle)
-    if idx < 0:
-        return default_value
-    i = idx + len(needle)
-    n = len(s)
-    i = _skip_ws(s, i)
-    if i < n and s[i] == ":":
-        i = i + 1
-    i = _skip_ws(s, i)
-    value, _after = _parse_int(s, i)
-    return value
-
-
-def find_object_field_start(s: str, key: str) -> int:
-    """Byte index of the '{' or '[' that starts the value of `"key":`, or -1."""
-    needle = "\"" + key + "\""
-    idx = s.find(needle)
-    if idx < 0:
-        return -1
-    i = idx + len(needle)
-    n = len(s)
-    i = _skip_ws(s, i)
-    if i < n and s[i] == ":":
-        i = i + 1
-    i = _skip_ws(s, i)
-    return i
+        i = _expect(s, i, ",")
+        if _at(s, i, "}"):
+            raise TokenizerError("trailing comma in tokenizer metadata")
+    if _skip_ws(s, i + 1) != len(s):
+        raise TokenizerError("trailing content after tokenizer metadata")
+    if "vocab" not in seen:
+        raise TokenizerError("missing tokenizer vocabulary")
+    return metadata

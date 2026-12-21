@@ -9,6 +9,55 @@
 
 import tokenizer
 import charset
+import sys
+from tokenizer import TokenizerError
+
+
+def check_golden(tok: tokenizer.Tokenizer, text: str, ids: list[int],
+                 starts: list[int], ends: list[int]) -> bool:
+    result = tokenizer.encode(tok, text)
+    if len(result.ids) != len(ids) or len(result.starts) != len(ids) or len(result.ends) != len(ids):
+        print("FAIL golden token count")
+        return False
+    i = 0
+    while i < len(ids):
+        if result.ids[i] != ids[i] or result.starts[i] != starts[i] or result.ends[i] != ends[i]:
+            print("FAIL golden token or byte span at " + str(i))
+            return False
+        i = i + 1
+    return tokenizer.decode(tok, result.ids) == text
+
+
+def check_rejected(name: str, text: str) -> bool:
+    try:
+        tok = tokenizer.load_text(text)
+        print("FAIL accepted " + name + " with size " + str(tok.vocab_size()))
+    except TokenizerError:
+        return True
+    return False
+
+
+def check_metadata() -> bool:
+    ok = True
+    ok = check_rejected("missing vocab", "{}") and ok
+    ok = check_rejected("trailing data", "{\"vocab\":{}} false") and ok
+    ok = check_rejected("trailing comma", "{\"vocab\":{},}") and ok
+    ok = check_rejected("missing colon", "{\"vocab\" {}}") and ok
+    ok = check_rejected("truncated string", "{\"vocab\":{\"a") and ok
+    ok = check_rejected("invalid escape", "{\"vocab\":{\"\\q\":0}}") and ok
+    ok = check_rejected("bad hex digits", "{\"vocab\":{\"\\u00G0\":0}}") and ok
+    ok = check_rejected("unpaired surrogate", "{\"vocab\":{\"\\uD800\":0}}") and ok
+    ok = check_rejected("duplicate field", "{\"vocab\":{},\"vocab\":{}}") and ok
+    ok = check_rejected("duplicate token", "{\"vocab\":{\"a\":0,\"\\u0061\":1}}") and ok
+    ok = check_rejected("duplicate id", "{\"vocab\":{\"a\":0,\"b\":0}}") and ok
+    ok = check_rejected("negative id", "{\"vocab\":{\"a\":-1}}") and ok
+    ok = check_rejected("oversized integer", "{\"vocab\":{\"a\":99999999999999999999999999}}") and ok
+    ok = check_rejected("oversized table", "{\"vocab\":{\"a\":262144}}") and ok
+    ok = check_rejected("declared slot limit", "{\"max_tokens\":2,\"vocab\":{\"a\":2}}") and ok
+    ok = check_rejected("wrong metadata type", "{\"max_tokens\":\"2\",\"vocab\":{}}") and ok
+    ok = check_rejected("wrong merge length", "{\"vocab\":{},\"merges\":[[\"a\"]]}") and ok
+    ok = check_rejected("duplicate merge", "{\"vocab\":{},\"merges\":[[\"a\",\"b\"],[\"a\",\"b\"]]}") and ok
+    return ok
 
 
 def run() -> bool:
@@ -16,6 +65,21 @@ def run() -> bool:
 
     fixture_path = "tests/fixtures/mixed_vi_en.vocab.json"
     tok = tokenizer.load(fixture_path)
+
+    # Fixed IDs and spans exercise separate languages and literal source text.
+    if not check_golden(tok, "Xin ch\u00e0o AI.", [1, 24, 4, 25, 7, 8, 4, 13, 14, 15],
+                       [0, 1, 3, 4, 6, 8, 9, 10, 11, 12], [1, 3, 4, 6, 8, 9, 10, 11, 12, 13]):
+        ok = False
+    code_metadata = "{\"vocab\":{\"<unk>\":0,\"l\":1,\"e\":2,\"t\":3,\"le\":4,\"let\":5,\" \":6,\"\\u00e0\":7,\"=\":8,\"2\":9,\"\\n\":10},\"merges\":[[\"l\",\"e\"],[\"le\",\"t\"]]}"
+    code_tok = tokenizer.load_text(code_metadata)
+    if not check_golden(code_tok, "let \u00e0=2\n", [5, 6, 7, 8, 9, 10],
+                       [0, 3, 4, 6, 7, 8], [3, 4, 6, 7, 8, 9]):
+        ok = False
+    escaped_tok = tokenizer.load_text("{\"vocab\":{\"<unk>\":0,\"\\uD83D\\uDE03\":2},\"max_tokens\":3}")
+    if not check_golden(escaped_tok, "\U0001f603", [2], [0], [4]):
+        ok = False
+    if not check_metadata():
+        ok = False
 
     if tok.version != "tigr_tokenizer.vocab.v1":
         print("FAIL version got=" + tok.version)
@@ -127,4 +191,7 @@ def run() -> bool:
     return ok
 
 
-print("ALL OK: " + str(run()))
+ok = run()
+print("ALL OK: " + str(ok))
+if not ok:
+    sys.exit(1)

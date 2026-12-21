@@ -25,32 +25,38 @@ claimed or tested here.
 
 Fields:
 
-- `version` (string, required): format/compatibility version of this
+- `version` (string, default empty): format/compatibility version of this
   specific vocab file. `tokenizer.Tokenizer.version` exposes it verbatim;
   this module does not itself reject a mismatched version - callers that
   need strict version pinning should compare it themselves.
-- `normalization` (string, required): the normalization policy that was
+- `normalization` (string, default `"none"`): the normalization policy that was
   applied to the *training corpus* before building this vocab (e.g. `"none"`,
   `"nfc"`). This module does **not** normalize input text at encode time; it
   only records and exposes the declared policy (`tok.normalization`) so a
   caller can verify its own input was normalized the same way. There is no
   Unicode normalization implementation in this module itself.
-- `unk_token` (string, required): the literal token text used when a symbol
+- `unk_token` (string, default `"<unk>"`): the literal token text used when a symbol
   is not in `vocab`. Must itself be a key in `vocab`, or `unk_id` defaults to
   `0`.
-- `max_tokens` (int, optional, default `0`): a declared upper bound on vocab
-  size. **Not enforced by the loader in this MVP** - it is stored on
-  `tok.max_tokens` for a caller (or a future loader revision) to check. This
-  is a documented limitation, not a silent correctness claim.
-- `vocab` (object, required): token text -> non-negative integer id. Ids
-  need not be contiguous, but `tokenizer.load`/`load_text` builds an
-  `id_to_token` table sized to `max(ids) + 1`; any id gap is filled with an
-  empty-string placeholder that is never produced by `encode` (only reachable
-  via an adversarial/malformed vocab file, not through normal use).
+- `max_tokens` (int, optional, default `0`): maximum number of ID slots,
+  including gaps. Each ID must be less than the limit. A zero value uses
+  the default limit of 262144 slots. This field bounds vocabulary size,
+  while callers set request token budgets separately.
+- `vocab` (object, required): unique nonempty token strings mapped to unique
+  non-negative integer IDs. IDs can be sparse. The ID table has
+  `max(ids) + 1` slots and an unused in-range slot decodes to an empty string.
 - `merges` (array of 2-element string arrays, optional): ordered BPE merge
   rules, highest priority first (index 0 merges before index 1, etc.), same
   convention as GPT-2/RoBERTa-style `merges.txt` but expressed as JSON pairs
-  instead of whitespace-separated lines.
+  instead of whitespace-separated lines. Pairs must be unique and each
+  symbol must be nonempty without U+0001, the internal pair separator.
+
+The loader checks the top-level fields, rejects duplicate keys and invalid
+syntax, and consumes the whole JSON object. It accepts up to 8388608
+codepoints of metadata, 4096 source codepoints per JSON string and 262144
+merge rules. A malformed or over-limit document raises `TokenizerError`.
+The file convenience API reads the whole file before parsing, so callers
+should bound raw file I/O before using `load_text` for untrusted metadata.
 
 ## What this module does NOT do
 

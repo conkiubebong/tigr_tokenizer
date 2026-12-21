@@ -23,8 +23,7 @@
 # keeps decode an exact concatenation of token strings, so round-trips are
 # exact whenever every codepoint resolves to a vocab entry.
 
-from ._vocabjson import find_string_field, find_int_field, find_object_field_start
-from ._vocabjson import parse_string_int_map, parse_pair_array
+from ._vocabjson import MAX_VOCAB_SLOTS, TokenizerError, parse_metadata
 
 import fs
 
@@ -192,57 +191,67 @@ class Tokenizer:
         return out
 
 
+def _build_vocab(tok: Tokenizer, keys: list[str], values: list[int]) -> None:
+    limit = MAX_VOCAB_SLOTS
+    if tok.max_tokens > 0:
+        limit = tok.max_tokens
+    n = len(values)
+    size = 0
+    i = 0
+    while i < n:
+        token_id = values[i]
+        if token_id >= limit:
+            raise TokenizerError("token id exceeds vocabulary limit")
+        if token_id >= size:
+            size = token_id + 1
+        i = i + 1
+    table: list[str] = []
+    while len(table) < size:
+        table.append("")
+    i = 0
+    while i < n:
+        _add_token(tok, table, keys[i], values[i])
+        i = i + 1
+    tok.id_to_token = table
+
+
+def _add_token(tok: Tokenizer, table: list[str], key: str, token_id: int) -> None:
+    if key == "":
+        raise TokenizerError("empty vocabulary token")
+    if key in tok.vocab or table[token_id] != "":
+        raise TokenizerError("duplicate vocabulary token or id")
+    tok.vocab[key] = token_id
+    table[token_id] = key
+
+
+def _add_merge(tok: Tokenizer, first: str, second: str, rank: int) -> None:
+    if first == "" or second == "" or first.find(PAIR_SEP) >= 0 or second.find(PAIR_SEP) >= 0:
+        raise TokenizerError("invalid merge symbol")
+    key = first + PAIR_SEP + second
+    if key in tok.merge_ranks:
+        raise TokenizerError("duplicate merge pair")
+    tok.merge_ranks[key] = rank
+
+
 def load_metadata_text(json_text: str) -> Tokenizer:
+    keys: list[str] = []
+    values: list[int] = []
+    firsts: list[str] = []
+    seconds: list[str] = []
+    metadata = parse_metadata(json_text, keys, values, firsts, seconds)
     tok = Tokenizer()
-    tok.version = find_string_field(json_text, "version", "")
-    tok.normalization = find_string_field(json_text, "normalization", "none")
-    tok.unk_token = find_string_field(json_text, "unk_token", "<unk>")
-    tok.max_tokens = find_int_field(json_text, "max_tokens", 0)
-
-    vocab_start = find_object_field_start(json_text, "vocab")
-    if vocab_start >= 0:
-        keys: list[str] = []
-        values: list[int] = []
-        _after = parse_string_int_map(json_text, vocab_start, keys, values)
-        vocab: dict[str, int] = {}
-        max_id = -1
-        i = 0
-        n = len(values)
-        while i < n:
-            vocab[keys[i]] = values[i]
-            if values[i] > max_id:
-                max_id = values[i]
-            i = i + 1
-        tok.vocab = vocab
-        size = max_id + 1
-        table: list[str] = []
-        i = 0
-        while i < size:
-            table.append("")
-            i = i + 1
-        i = 0
-        while i < n:
-            table[values[i]] = keys[i]
-            i = i + 1
-        tok.id_to_token = table
-
+    tok.version = metadata.version
+    tok.normalization = metadata.normalization
+    tok.unk_token = metadata.unk_token
+    tok.max_tokens = metadata.max_tokens
+    _build_vocab(tok, keys, values)
     tok.unk_id = tok.token_to_id(tok.unk_token)
     if tok.unk_id < 0:
         tok.unk_id = 0
-
-    merges_start = find_object_field_start(json_text, "merges")
-    if merges_start >= 0:
-        firsts: list[str] = []
-        seconds: list[str] = []
-        _after2 = parse_pair_array(json_text, merges_start, firsts, seconds)
-        ranks: dict[str, int] = {}
-        i = 0
-        n2 = len(firsts)
-        while i < n2:
-            ranks[firsts[i] + PAIR_SEP + seconds[i]] = i
-            i = i + 1
-        tok.merge_ranks = ranks
-
+    i = 0
+    while i < len(firsts):
+        _add_merge(tok, firsts[i], seconds[i], i)
+        i = i + 1
     return tok
 
 

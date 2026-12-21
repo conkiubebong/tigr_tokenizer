@@ -11,7 +11,7 @@ handle unknown tokens and out-of-range ("overflow") ids without crashing.
 ```tigr
 import tokenizer
 
-tok = tokenizer.load("vocab.json")
+tok = tokenizer.load("tests/fixtures/mixed_vi_en.vocab.json")
 result = tokenizer.encode(tok, "Xin ch\u00e0o, world!")
 text_back = tokenizer.decode(tok, result.ids)
 ```
@@ -24,5 +24,19 @@ a verbatim copy of `tigr_charset` v0.2.1 (MIT/Apache-2.0) under
 Run the tests from the repo root:
 
 ```sh
-daomai run --strict --path . --path modules tests\test_tokenizer.tg
+daomai run --strict --path . --path modules tests/test_tokenizer.tg
 ```
+
+If DaoMai cannot locate runtime support files such as `rt/exc.tg`,
+add `--path` with the installation directory of the matching DaoMai runtime.
+
+`load` and `load_text` raise `tokenizer.TokenizerError` for malformed metadata
+or a vocabulary that exceeds its slot budget. Use `load` for trusted local
+fixture files. For untrusted input, bound the number of bytes before reading
+and decoding them, then pass the decoded text to `load_text`.
+
+Before using metadata with a model, match the tokenizer format/version, the
+normalization policy, exact metadata bytes/digest and the model revision.
+Identify a pairing with token-ID and UTF-8 span fixtures. The local test
+fixtures cover this custom tokenizer format. They establish no parity with a
+pretrained model's external tokenizer.
