@@ -1,6 +1,6 @@
 {
   "name": "tigr_tokenizer",
-  "description": "Codepoint BPE tokenizer for Tigr with validated, bounded vocabulary metadata, UTF-8 byte offsets, and unknown-token fallback. Local development only.",
+  "description": "Codepoint BPE tokenizer for Tigr with validated, bounded vocabulary metadata, UTF-8 byte offsets, and unknown-token fallback.",
   "summary": "Codepoint-level BPE encode/decode with byte-offset mapping, for bilingual (Vietnamese/English) and mixed text.",
   "domain": "text",
   "use_when": "Encode/decode text against a given BPE vocab+merges file and need exact UTF-8 byte offsets per token.",
@@ -16,11 +16,21 @@
   "imports": [
     "tokenizer"
   ],
-  "latest": "v0.1.0-dev",
-  "versions": {},
-  "verified_targets": [],
-  "dependencies": {
-    "tigr_charset": "v0.2.1 (vendored copy under modules/charset/, not daomai-installed)"
+  "latest": "v0.1.0",
+  "versions": {
+    "v0.1.0": {
+      "url": "https://github.com/conkiubebong/tigr_tokenizer/releases/download/v0.1.0/tigr_tokenizer-v0.1.0.zip",
+      "sha256": "9de5f626d9a3331f012f1dcb09a5925ae0c178acb973b5c626d522a052c27652",
+      "date": "2026-12-21",
+      "dependencies": {
+        "tigr_charset": "v0.2.1"
+      },
+      "toolchain": "DaoMai 0.2.36",
+      "baseline_commit": "862936c9cd12ba8152cd0cbe90784b3f5d3a3eb4"
+    }
   },
-  "status": "NOT RELEASED: created locally per F03 task scope (TigrAI/TANN blueprint wave P1). No GitHub repo, no daomai install, no tag/zip/sha256 published. Do not treat 'latest'/'versions' above as real release metadata."
+  "verified_targets": [
+    "windows-x64",
+    "linux-x64"
+  ]
 }
