@@ -1,7 +1,15 @@
 # tigr_tokenizer
 
-**Status: local development only (F03 task, TigrAI/TANN blueprint wave P1).
-Not released. No GitHub repo, no `daomai install`, no tag/zip/SHA256.**
+## Package install
+
+```sh
+daomai install tigr_charset-0.2.1 tigr_tokenizer-0.1.0
+```
+
+Use DaoMai 0.2.36 for the verified source and native x64 smoke checks. Set
+DAOMAI_GITHUB_AUTH to a GitHub Authorization header for the private packages.
+
+Optional adapters use the explicitly documented sibling source checkouts.
 
 Codepoint-level BPE tokenizer MVP for Tigr: read vocab/merge metadata from a
 simple documented JSON file, encode text to token ids with exact UTF-8
@@ -19,7 +27,7 @@ text_back = tokenizer.decode(tok, result.ids)
 See `tokenizer/MODULE_MAP.md` for the file layout and `tokenizer/docs/` for
 the vocab file format and documented scope/limitations. This module vendors
 a verbatim copy of `tigr_charset` v0.2.1 (MIT/Apache-2.0) under
-`modules/charset/` for UTF-8 codec reuse; it is not daomai-installed.
+`modules/charset/` for source-checkout tests. Installed consumers use the versioned dependency.
 
 Run the tests from the repo root:
 
