@@ -16,7 +16,7 @@
   "imports": [
     "tokenizer"
   ],
-  "latest": "v0.1.0",
+  "latest": "v0.1.1",
   "versions": {
     "v0.1.0": {
       "url": "https://github.com/conkiubebong/tigr_tokenizer/releases/download/v0.1.0/tigr_tokenizer-v0.1.0.zip",
@@ -27,6 +27,14 @@
       },
       "toolchain": "DaoMai 0.2.36",
       "baseline_commit": "862936c9cd12ba8152cd0cbe90784b3f5d3a3eb4"
+    },
+    "v0.1.1": {
+      "url": "https://github.com/conkiubebong/tigr_tokenizer/releases/download/v0.1.1/tigr_tokenizer-v0.1.1.zip",
+      "sha256": "db8163c9df251c668799f124738ea9670f1ef498d04751fff91d84e5a8c63916",
+      "date": "2026-12-24",
+      "dependencies": {
+        "tigr_charset": "v0.2.1"
+      }
     }
   },
   "verified_targets": [
